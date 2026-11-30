@@ -206,6 +206,14 @@ function StudentPanel({ profile, notify }) {
   const [pendingFines, setPendingFines] = useState(0)
   const now = useCurrentTime()
 
+  async function loadPendingFines() {
+    const { count, error } = await supabase.from('fines').select('id', { count: 'exact', head: true })
+      .eq('user_id', profile.id)
+      .eq('status', 'pendiente')
+    if (error) notify(error.message, 'error')
+    else setPendingFines(count || 0)
+  }
+
   async function load(nextTab = tab) {
     if (!supabase || !profile) return
     setLoading(true)
@@ -224,18 +232,7 @@ function StudentPanel({ profile, notify }) {
 
   useEffect(() => { load(tab) }, [tab, profile?.id])
 
-  useEffect(() => {
-    let active = true
-    supabase.from('fines').select('id', { count: 'exact', head: true })
-      .eq('user_id', profile.id)
-      .eq('status', 'pendiente')
-      .then(({ count, error }) => {
-        if (!active) return
-        if (error) notify(error.message, 'error')
-        else setPendingFines(count || 0)
-      })
-    return () => { active = false }
-  }, [profile.id])
+  useEffect(() => { loadPendingFines() }, [tab, profile.id])
 
   async function cancelReservation(id) {
     const { error } = await supabase.from('reservations').update({ status: 'cancelada' }).eq('id', id).eq('user_id', profile.id)

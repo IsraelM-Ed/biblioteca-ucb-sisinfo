@@ -10,6 +10,13 @@ export function calculateFine(dueDate, returnDate, finePerDay) {
   return calculateLateDays(dueDate, returnDate) * Math.max(0, Number(finePerDay || 0))
 }
 
+export function calculateLateDaysFromTimestamps(dueAt, returnedAt) {
+  const due = new Date(dueAt).getTime()
+  const returned = new Date(returnedAt).getTime()
+  if (!Number.isFinite(due) || !Number.isFinite(returned) || returned <= due) return 0
+  return Math.ceil((returned - due) / 86400000)
+}
+
 export function canRegularizeFine(fine) {
   return Boolean(fine && fine.status === 'pendiente' && String(fine.receipt || '').trim())
 }

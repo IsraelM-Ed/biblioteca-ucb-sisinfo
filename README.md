@@ -24,8 +24,9 @@ La guía completa está en [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md).
    4. `supabase/migrations/202611290004_create_loan_datetime.sql`
    5. `supabase/migrations/202611290005_bolivia_timezone.sql`
    6. `supabase/migrations/202611300006_demo_data_support.sql`
+   7. `supabase/migrations/202611300007_fine_calculation_by_due_time.sql`
 4. Después, vuelve a ejecutar **Run** una sola vez por archivo.
-5. Si ya aplicaste las primeras cinco migraciones, ejecuta solamente la sexta para habilitar las cuentas y relaciones demo.
+5. Si ya aplicaste las primeras seis migraciones, ejecuta solamente la séptima para que las multas consideren la hora exacta de vencimiento.
 6. Opcional: ejecuta `supabase/seed.sql` para cargar solo los libros demo antiguos.
 
 Puedes volver a ejecutar `seed.sql`: los libros de demostración existentes no se duplican y los códigos de ejemplares son estables.
@@ -58,7 +59,7 @@ Los préstamos, devoluciones, reservas y acreditación de multas utilizan funcio
 - `create_loan`: valida usuario habilitado, multas pendientes, disponibilidad y reserva prioritaria.
 - `attend_reservation_with_loan`: atiende la reserva y crea el préstamo con un vencimiento de fecha y hora en una transacción.
 - Las fechas y horas del sistema se muestran y validan en `America/La_Paz`.
-- `return_loan_item`: registra devolución, estado físico y multa por retraso.
+- `return_loan_item`: registra devolución, estado físico y multa por retraso. Cuenta cada periodo iniciado de 24 horas desde `due_at`; la multa se crea al registrar la devolución, no mientras el ejemplar siga prestado.
 - `create_reservation`: reserva de estudiante.
 - `manage_reservation`: atención/cancelación/expiración administrativa.
 - `regularize_fine`: exige constancia y acredita una multa.

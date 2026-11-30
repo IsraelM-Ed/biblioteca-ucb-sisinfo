@@ -87,6 +87,12 @@ Ejecuta la migración que prepara el soporte de cuentas y registros demo:
 supabase/migrations/202611300006_demo_data_support.sql
 ```
 
+Ejecuta la migración que calcula multas desde la hora exacta de vencimiento:
+
+```text
+supabase/migrations/202611300007_fine_calculation_by_due_time.sql
+```
+
 **Orden obligatorio:**
 
 ```text
@@ -96,10 +102,11 @@ supabase/migrations/202611300006_demo_data_support.sql
 4. 202611290004_create_loan_datetime.sql
 5. 202611290005_bolivia_timezone.sql
 6. 202611300006_demo_data_support.sql
+7. 202611300007_fine_calculation_by_due_time.sql
 ```
 
 Ejecutar el segundo archivo primero puede producir errores porque necesita que existan las tablas creadas por el primero.
-Si ya aplicaste las primeras cinco migraciones, aplica únicamente la sexta para preparar la carga de demo.
+Si ya aplicaste las primeras seis migraciones, aplica únicamente la séptima para actualizar el cálculo de multas.
 
 Si apareció el error `syntax error at or near ";"` en la línea 46, vuelve a copiar el archivo corregido completo
 `202611290002_library_rls_and_rpc.sql` y ejecútalo otra vez. No ejecutes solo una parte de la consulta:
