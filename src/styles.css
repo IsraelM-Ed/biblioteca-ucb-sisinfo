@@ -84,6 +84,17 @@ label { display: block; font-size: 13px; font-weight: 700; margin-bottom: 14px; 
 label input, label select { display: block; width: 100%; margin-top: 6px; border: 1px solid var(--border); border-radius: 7px; background: var(--surface); color: inherit; padding: 10px 11px; }
 .form-message { color: #9b2e42; font-size: 13px; }
 .link-button, .danger-text { border: 0; background: none; color: var(--burgundy); padding: 8px 0; font-weight: 700; }
+.demo-accounts { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
+.demo-accounts summary { color: var(--burgundy); cursor: pointer; font-size: 14px; font-weight: 800; }
+.demo-account-list { display: grid; gap: 8px; max-height: 260px; overflow-y: auto; margin-top: 10px; }
+.demo-account { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+.demo-account strong, .demo-account span, .demo-account small, .demo-account code { display: block; margin: 2px 0; }
+.demo-account span, .demo-account small { color: var(--muted); font-size: 12px; }
+.demo-account code { overflow-wrap: anywhere; font-size: 11px; }
+.demo-badge { display: inline-block; border-radius: 999px; padding: 6px 10px; color: #57440a; background: #fff0bf; font-size: 12px; font-weight: 800; }
+.account-notice { margin: 12px 0; border-radius: 9px; padding: 12px 14px; font-weight: 700; }
+.account-notice.warning { color: #7a5209; background: #fff0cc; border: 1px solid #e8cc81; }
+.account-notice.error { color: #963d3d; background: #f4dddd; border: 1px solid #dfaaaa; }
 .admin-grid { display: grid; grid-template-columns: minmax(280px, 380px) 1fr; gap: 18px; margin-bottom: 18px; }
 .panel-card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; padding: 18px; }
 .panel-card h2 { margin-top: 0; }

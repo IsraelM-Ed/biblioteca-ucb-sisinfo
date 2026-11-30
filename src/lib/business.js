@@ -13,3 +13,19 @@ export function calculateFine(dueDate, returnDate, finePerDay) {
 export function canRegularizeFine(fine) {
   return Boolean(fine && fine.status === 'pendiente' && String(fine.receipt || '').trim())
 }
+
+export function getLoanStatus(loan, now = Date.now()) {
+  if (!loan || loan.status !== 'vigente') return loan?.status
+
+  if (loan.due_at) {
+    const dueAt = new Date(loan.due_at).getTime()
+    return Number.isFinite(dueAt) && now >= dueAt ? 'vencido' : 'vigente'
+  }
+
+  if (/^\d{4}-\d{2}-\d{2}$/.test(loan.due_date || '')) {
+    const endOfDueDate = new Date(`${loan.due_date}T00:00:00-04:00`).getTime() + 86400000
+    return now >= endOfDueDate ? 'vencido' : 'vigente'
+  }
+
+  return 'vigente'
+}

@@ -23,9 +23,10 @@ La guía completa está en [docs/SUPABASE_SETUP.md](docs/SUPABASE_SETUP.md).
    3. `supabase/migrations/202611290003_reservation_checkout.sql`
    4. `supabase/migrations/202611290004_create_loan_datetime.sql`
    5. `supabase/migrations/202611290005_bolivia_timezone.sql`
+   6. `supabase/migrations/202611300006_demo_data_support.sql`
 4. Después, vuelve a ejecutar **Run** una sola vez por archivo.
-5. Si ya aplicaste las primeras cuatro migraciones, ejecuta solamente la quinta para aplicar la zona horaria de Bolivia a vencimientos y multas.
-6. Opcional: ejecuta `supabase/seed.sql` para crear libros y ejemplares de demostración.
+5. Si ya aplicaste las primeras cinco migraciones, ejecuta solamente la sexta para habilitar las cuentas y relaciones demo.
+6. Opcional: ejecuta `supabase/seed.sql` para cargar solo los libros demo antiguos.
 
 Puedes volver a ejecutar `seed.sql`: los libros de demostración existentes no se duplican y los códigos de ejemplares son estables.
 
@@ -66,7 +67,23 @@ Las reglas configurables son `loan_period_days` y `fine_per_day` en la tabla `se
 
 ## Datos de demostración
 
-El archivo `supabase/seed.sql` carga libros y ejemplares con `is_demo = true` e inventarios `DEMO-*`. No crea personas ni credenciales.
+La carga completa se ejecuta solamente contra un proyecto Supabase dedicado a demostraciones; nunca la ejecutes sobre producción.
+
+1. En `.env`, agrega localmente la clave `SUPABASE_SERVICE_ROLE_KEY` y confirma el proyecto demo con `DEMO_SUPABASE_PROJECT_REF` y `DEMO_SEED_CONFIRM=SEED_ONLY_DEDICATED_DEMO_PROJECT`. El script valida que la referencia coincida con la URL y requiere esa confirmación.
+2. Ejecuta `npm run seed:demo`. Crea/actualiza las cuatro cuentas mediante Supabase Auth Admin, asigna perfiles y hace upsert de libros, ejemplares, préstamos, devoluciones, multas, reservas y movimientos identificados con `is_demo`/`demo_key`.
+3. Las contraseñas aleatorias se escriben solo en `.env.demo.local` (ignorado por Git) y se muestran localmente al terminar. No se guardan en la base de datos en texto plano. Volver a ejecutar el comando restablece los escenarios iniciales, no duplica sus filas y conserva las credenciales locales.
+4. Ejecuta `npm run dev:demo`. La ventana de inicio de sesión mostrará las cuentas y permitirá completar sus credenciales **solo en Vite modo demo local**. El build de GitHub Pages/producción no incluye esa sección.
+
+Identidades estables: `ana.rojas.demo@biblioteca-ucb.test`, `luis.quispe.demo@biblioteca-ucb.test`, `carla.mamani.demo@biblioteca-ucb.test` y `bibliotecario.demo@biblioteca-ucb.test`. Las contraseñas generadas se consultan en la sección **Usuarios de demostración** o en el `.env.demo.local` privado.
+
+| Cuenta | Escenario preparado |
+|---|---|
+| Ana Rojas | Sin multas pendientes; préstamo vigente, devolución buena y saldada, devolución dañada, reservas e historial de búsquedas |
+| Luis Quispe | Multa pendiente; el RPC de préstamos debe rechazar nuevos préstamos |
+| Carla Mamani | Préstamo vencido de `LIB-004`; devolverlo debe calcular la multa y actualizar el ejemplar |
+| Bibliotecario Demo | Préstamos, devoluciones, reservas, multas, estudiantes y movimientos |
+
+Para demostrar los casos: consulta el catálogo como Ana; reserva `LIB-002` que está prestado; revisa sus reservas/historial; como bibliotecario presta un ejemplar disponible de `LIB-001`; intenta prestar a Luis o usar el ejemplar ocupado `DEMO-LIB-002-A` para ver el rechazo; devuelve `DEMO-LIB-004-A` de Carla para generar multa; finalmente acredita la multa pendiente de Luis con una referencia de constancia. Los cambios hechos en cuentas demo quedan marcados automáticamente como demo.
 
 ## Pruebas y compilación
 

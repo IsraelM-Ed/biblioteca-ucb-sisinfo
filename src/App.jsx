@@ -1,9 +1,22 @@
 import { useEffect, useMemo, useState } from 'react'
 import { supabase, supabaseConfigured } from './lib/supabase'
 import { boliviaDateTimeInput, boliviaDateTimeToIso, date, dateTime, money } from './lib/format'
+import { getLoanStatus } from './lib/business'
 import { downloadPdf } from './lib/pdf'
 
 const copyStatus = { disponible: 'Disponible', prestado: 'Prestado', reservado: 'Reservado', mantenimiento: 'Mantenimiento' }
+const demoAccounts = import.meta.env.DEV && import.meta.env.MODE === 'demo'
+  ? JSON.parse(import.meta.env.VITE_DEMO_ACCOUNTS_JSON || '[]')
+  : []
+
+function useCurrentTime() {
+  const [now, setNow] = useState(Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 30_000)
+    return () => clearInterval(timer)
+  }, [])
+  return now
+}
 
 function Status({ value }) {
   const labels = { disponible: 'Disponible', prestado: 'Prestado', reservado: 'Reservado', mantenimiento: 'Mantenimiento', vigente: 'Vigente', vencido: 'Vencido', devuelto: 'Devuelto', pendiente: 'Pendiente', saldada: 'Saldada', activa: 'Activa', atendida: 'Atendida', cancelada: 'Cancelada', expirada: 'Expirada', habilitado: 'Habilitado', inhabilitado: 'Inhabilitado' }
@@ -65,6 +78,28 @@ function AuthPanel({ onClose }) {
         <button type="button" className="link-button" onClick={() => setMode(mode === 'login' ? 'signup' : 'login')}>
           {mode === 'login' ? '¿No tienes cuenta? Crear cuenta de estudiante' : 'Ya tengo una cuenta'}
         </button>
+        {mode === 'login' && demoAccounts.length > 0 && (
+          <details className="demo-accounts">
+            <summary>Usuarios de demostración</summary>
+            <div className="demo-account-list">
+              {demoAccounts.map((account) => (
+                <article className="demo-account" key={account.key}>
+                  <div>
+                    <strong>{account.name}</strong>
+                    <span>{account.role === 'librarian' ? 'Bibliotecario' : 'Estudiante'}</span>
+                    <small>{account.scenario}</small>
+                    <code>{account.email}</code>
+                    <code>{account.password}</code>
+                  </div>
+                  <button type="button" className="secondary small" onClick={() => {
+                    setEmail(account.email)
+                    setPassword(account.password)
+                  }}>Usar cuenta</button>
+                </article>
+              ))}
+            </div>
+          </details>
+        )}
       </form>
     </div>
   )
@@ -80,7 +115,7 @@ function Catalog({ profile, notify }) {
     if (!supabase) return
     setLoading(true)
     let request = supabase.from('books').select('*, copies(id,status)').order('title')
-    if (search) request = request.or(`title.ilike.%${search}%,author.ilike.%${search}%,isbn.ilike.%${search}%`)
+    if (search) request = request.or(`title.ilike.%${search}%,author.ilike.%${search}%,isbn.ilike.%${search}%,catalog_code.ilike.%${search}%`)
     const { data, error } = await request.limit(100)
     if (error) notify(error.message, 'error')
     else setBooks(data || [])
@@ -109,7 +144,7 @@ function Catalog({ profile, notify }) {
   const filtered = useMemo(() => {
     const value = query.trim().toLowerCase()
     if (!value) return books
-    return books.filter((book) => [book.title, book.author, book.isbn, book.category].some((item) => String(item || '').toLowerCase().includes(value)))
+    return books.filter((book) => [book.catalog_code, book.title, book.author, book.isbn, book.category].some((item) => String(item || '').toLowerCase().includes(value)))
   }, [books, query])
 
   return (
@@ -123,7 +158,7 @@ function Catalog({ profile, notify }) {
         <div className="hero-mark">UCB</div>
       </section>
       <div className="search-row">
-        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar por título, autor, ISBN o categoría" aria-label="Buscar catálogo" />
+        <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Buscar por código, título, autor, ISBN o categoría" aria-label="Buscar catálogo" />
         <button className="primary" onClick={() => load(query)}>Buscar</button>
       </div>
       {loading ? <p className="empty">Cargando catálogo...</p> : (
@@ -136,8 +171,9 @@ function Catalog({ profile, notify }) {
                 <div className="book-cover" aria-hidden="true">{book.title?.slice(0, 1)}</div>
                 <div className="book-body">
                   <h3>{book.title}</h3>
+                  {book.is_demo && <span className="demo-badge">DEMOSTRACIÓN</span>}
                   <p className="muted">{book.author}</p>
-                  <p className="metadata">{book.category || 'Sin categoría'} · ISBN {book.isbn || '—'}</p>
+                  <p className="metadata">{book.catalog_code || 'Sin código'} · {book.category || 'Sin categoría'} · ISBN {book.isbn || '—'}</p>
                   <div className="availability"><Status value={available ? 'disponible' : 'prestado'} /> {available} de {copies.length} disponibles</div>
                   {profile?.role === 'student' && <button className="secondary" onClick={() => setReserveBook(book)}>Reservar</button>}
                 </div>
@@ -167,6 +203,8 @@ function StudentPanel({ profile, notify }) {
   const [tab, setTab] = useState('reservas')
   const [rows, setRows] = useState([])
   const [loading, setLoading] = useState(false)
+  const [pendingFines, setPendingFines] = useState(0)
+  const now = useCurrentTime()
 
   async function load(nextTab = tab) {
     if (!supabase || !profile) return
@@ -175,7 +213,7 @@ function StudentPanel({ profile, notify }) {
     let select = '*, books(title,author)'
     let filter = 'user_id'
     if (nextTab === 'prestamos') { table = 'loans'; select = '*, loan_items(*, copies(inventory_code, books(title)))'; filter = 'user_id' }
-    if (nextTab === 'multas') { table = 'fines'; select = '*, loans(id)'; filter = 'user_id' }
+    if (nextTab === 'multas') { table = 'fines'; select = '*, loans!fines_loan_id_fkey(id,due_date,due_at,loan_items(copies(inventory_code,books(title))))'; filter = 'user_id' }
     if (nextTab === 'historial') { table = 'movement_log'; select = '*'; filter = 'actor_id' }
     const { data, error } = await supabase.from(table).select(select).eq(filter, profile.id).order('created_at', { ascending: false })
     if (error) notify(error.message, 'error')
@@ -184,6 +222,19 @@ function StudentPanel({ profile, notify }) {
   }
 
   useEffect(() => { load(tab) }, [tab, profile?.id])
+
+  useEffect(() => {
+    let active = true
+    supabase.from('fines').select('id', { count: 'exact', head: true })
+      .eq('user_id', profile.id)
+      .eq('status', 'pendiente')
+      .then(({ count, error }) => {
+        if (!active) return
+        if (error) notify(error.message, 'error')
+        else setPendingFines(count || 0)
+      })
+    return () => { active = false }
+  }, [profile.id])
 
   async function cancelReservation(id) {
     const { error } = await supabase.from('reservations').update({ status: 'cancelada' }).eq('id', id).eq('user_id', profile.id)
@@ -194,6 +245,9 @@ function StudentPanel({ profile, notify }) {
   return (
     <main>
       <div className="page-heading"><div><p className="eyebrow">Mi biblioteca</p><h1>Panel de estudiante</h1></div></div>
+      {profile.is_demo && <p className="demo-badge">Cuenta de demostración</p>}
+      {!profile.enabled && <section className="account-notice error">Tu cuenta está inhabilitada. Contacta al bibliotecario para recibir ayuda.</section>}
+      {pendingFines > 0 && <section className="account-notice warning">Tienes {pendingFines} multa(s) pendiente(s); no puedes registrar nuevos préstamos hasta regularizarlas.</section>}
       <div className="tabs">
         {['reservas', 'prestamos', 'multas', 'historial'].map((item) => <button key={item} className={tab === item ? 'active' : ''} onClick={() => setTab(item)}>{item[0].toUpperCase() + item.slice(1)}</button>)}
       </div>
@@ -203,15 +257,15 @@ function StudentPanel({ profile, notify }) {
             <thead><tr>
               {tab === 'reservas' && <><th>Libro</th><th>Fecha</th><th>Estado</th><th>Acción</th></>}
               {tab === 'prestamos' && <><th>Préstamo</th><th>Vencimiento</th><th>Estado</th></>}
-              {tab === 'multas' && <><th>Importe</th><th>Días</th><th>Estado</th><th>Generada</th></>}
+              {tab === 'multas' && <><th>Préstamo asociado</th><th>Importe</th><th>Días</th><th>Estado</th><th>Generada</th></>}
               {tab === 'historial' && <><th>Operación</th><th>Fecha</th><th>Anterior</th><th>Nuevo</th></>}
             </tr></thead>
             <tbody>
               {rows.map((row) => (
                 <tr key={row.id}>
                   {tab === 'reservas' && <><td>{row.books?.title || '—'}</td><td>{date(row.created_at)}</td><td><Status value={row.status} /></td><td>{row.status === 'activa' && <button className="danger-text" onClick={() => cancelReservation(row.id)}>Cancelar</button>}</td></>}
-                  {tab === 'prestamos' && <><td>{row.loan_items?.map((item) => item.copies?.books?.title).filter(Boolean).join(', ') || '—'}</td><td>{row.due_at ? dateTime(row.due_at) : date(row.due_date)}</td><td><Status value={row.status} /></td></>}
-                  {tab === 'multas' && <><td>{money(row.amount)}</td><td>{row.days_late}</td><td><Status value={row.status} /></td><td>{date(row.generated_at)}</td></>}
+                  {tab === 'prestamos' && <><td>{row.loan_items?.map((item) => item.copies?.books?.title).filter(Boolean).join(', ') || '—'}</td><td>{row.due_at ? dateTime(row.due_at) : date(row.due_date)}</td><td><Status value={getLoanStatus(row, now)} /></td></>}
+                  {tab === 'multas' && <><td>{row.loans?.loan_items?.map((item) => item.copies?.books?.title).filter(Boolean).join(', ') || `Préstamo #${String(row.loan_id).slice(0, 8)}`}</td><td>{money(row.amount)}</td><td>{row.days_late}</td><td><Status value={row.status} /></td><td>{date(row.generated_at)}</td></>}
                   {tab === 'historial' && <><td>{row.operation}</td><td>{date(row.created_at)}</td><td>{row.previous_state || '—'}</td><td>{row.new_state || '—'}</td></>}
                 </tr>
               ))}
@@ -311,7 +365,8 @@ function LibrarianPanel({ notify }) {
   const [students, setStudents] = useState([])
   const [loading, setLoading] = useState(false)
   const [reservationToAttend, setReservationToAttend] = useState(null)
-  const [bookForm, setBookForm] = useState({ title: '', author: '', isbn: '', category: '', publisher: '', publication_year: '' })
+  const now = useCurrentTime()
+  const [bookForm, setBookForm] = useState({ catalog_code: '', title: '', author: '', isbn: '', category: '', publisher: '', publication_year: '' })
   const [copyForm, setCopyForm] = useState({ book_id: '', inventory_code: '', status: 'disponible' })
   const [loanForm, setLoanForm] = useState({ user_id: '', copy_ids: [], due_at: '' })
 
@@ -323,7 +378,7 @@ function LibrarianPanel({ notify }) {
     if (nextTab === 'catalogo') { table = 'books'; select = '*, copies(*)'; order = 'title' }
     if (nextTab === 'prestamos') { table = 'loans'; select = '*, profiles!loans_user_id_fkey(full_name), loan_items(*, copies(inventory_code, books(title)))'; order = 'loan_date' }
     if (nextTab === 'reservas') { table = 'reservations'; select = '*, profiles(full_name), books(title,author)'; order = 'created_at' }
-    if (nextTab === 'multas') { table = 'fines'; select = '*, profiles!fines_user_id_fkey(full_name), loans(id)'; order = 'generated_at' }
+    if (nextTab === 'multas') { table = 'fines'; select = '*, profiles!fines_user_id_fkey(full_name), loans!fines_loan_id_fkey(id)'; order = 'generated_at' }
     if (nextTab === 'estudiantes') { table = 'profiles'; select = '*'; order = 'full_name' }
     if (nextTab === 'historial') { table = 'movement_log'; select = '*, profiles(full_name)'; order = 'created_at' }
     let request = supabase.from(table).select(select).order(order, { ascending: false })
@@ -358,10 +413,10 @@ function LibrarianPanel({ notify }) {
 
   async function saveBook(event) {
     event.preventDefault()
-    const payload = { ...bookForm, publication_year: bookForm.publication_year ? Number(bookForm.publication_year) : null }
+    const payload = { ...bookForm, catalog_code: bookForm.catalog_code.trim() || null, publication_year: bookForm.publication_year ? Number(bookForm.publication_year) : null }
     const { error } = await supabase.from('books').insert(payload)
     if (error) notify(error.message, 'error')
-    else { notify('Libro registrado correctamente.'); setBookForm({ title: '', author: '', isbn: '', category: '', publisher: '', publication_year: '' }); load('catalogo') }
+    else { notify('Libro registrado correctamente.'); setBookForm({ catalog_code: '', title: '', author: '', isbn: '', category: '', publisher: '', publication_year: '' }); load('catalogo') }
   }
 
   async function saveCopy(event) {
@@ -429,7 +484,7 @@ function LibrarianPanel({ notify }) {
       ? [{ key: 'student', label: 'Estudiante' }, { key: 'status', label: 'Estado' }, { key: 'due', label: 'Vencimiento' }]
       : [{ key: 'label', label: 'Registro' }, { key: 'value', label: 'Dato' }]
     const reportRows = type === 'prestamos'
-      ? reportData.map((row) => ({ student: row.profiles?.full_name, status: row.status, due: row.due_at ? dateTime(row.due_at) : date(row.due_date) }))
+      ? reportData.map((row) => ({ student: row.profiles?.full_name, status: getLoanStatus(row), due: row.due_at ? dateTime(row.due_at) : date(row.due_date) }))
       : reportData.map((row) => ({ label: row.title || row.profiles?.full_name || row.operation || row.id, value: row.status || row.amount || row.inventory_code || '' }))
     downloadPdf(`Reporte administrativo - ${type}`, columns, reportRows, period ? `Desde/hasta: ${period}` : 'Periodo no especificado')
   }
@@ -449,6 +504,7 @@ function LibrarianPanel({ notify }) {
         <div className="admin-grid">
           <form className="panel-card" onSubmit={saveBook}>
             <h2>Registrar libro</h2>
+            <label>Código de catálogo<input value={bookForm.catalog_code} onChange={(e) => setBookForm({ ...bookForm, catalog_code: e.target.value.toUpperCase() })} placeholder="Ej. LIB-004" /></label>
             <label>Título<input required value={bookForm.title} onChange={(e) => setBookForm({ ...bookForm, title: e.target.value })} /></label>
             <div className="form-grid"><label>Autor<input required value={bookForm.author} onChange={(e) => setBookForm({ ...bookForm, author: e.target.value })} /></label><label>ISBN<input value={bookForm.isbn} onChange={(e) => setBookForm({ ...bookForm, isbn: e.target.value })} /></label></div>
             <div className="form-grid"><label>Categoría<input value={bookForm.category} onChange={(e) => setBookForm({ ...bookForm, category: e.target.value })} /></label><label>Año publicación<input type="number" min="1000" max="2100" value={bookForm.publication_year} onChange={(e) => setBookForm({ ...bookForm, publication_year: e.target.value })} /></label></div>
@@ -474,12 +530,12 @@ function LibrarianPanel({ notify }) {
             <button className="primary" type="submit">Confirmar préstamo</button>
           </form>
           <section className="panel-card">
-            <h2>Préstamos activos y vigentes</h2>
+            <h2>Préstamos activos</h2>
             {rows.map((row) => <article className="record" key={row.id}>
               <div><strong>{row.profiles?.full_name || 'Estudiante'}</strong>
                 {row.loan_items?.filter((item) => item.status === 'vigente').map((item) => <div className="return-row" key={item.id}><span>{item.copies?.inventory_code} — {item.copies?.books?.title}</span><div><button className="secondary small" onClick={() => returnItem(item.id, 'Bueno')}>Bueno</button><button className="danger-text small" onClick={() => returnItem(item.id, 'Dañado')}>Dañado</button></div></div>)}
               </div>
-              <div><Status value={row.status} /><p>Vence: {row.due_at ? dateTime(row.due_at) : date(row.due_date)}</p></div>
+              <div><Status value={getLoanStatus(row, now)} /><p>Vence: {row.due_at ? dateTime(row.due_at) : date(row.due_date)}</p></div>
             </article>)}
             {!rows.length && <p className="empty">No hay préstamos registrados.</p>}
           </section>
@@ -488,7 +544,7 @@ function LibrarianPanel({ notify }) {
 
       {loading ? <p className="empty">Cargando...</p> : (
         <>
-          {tab === 'catalogo' && <section className="table-wrap"><table><thead><tr><th>Título</th><th>Autor</th><th>Ejemplares</th><th>Disponibilidad</th></tr></thead><tbody>{rows.map((book) => <tr key={book.id}><td>{book.title}</td><td>{book.author}</td><td>{book.copies?.length || 0}</td><td><div className="copy-list">{book.copies?.map((copy) => <span key={copy.id} className="copy-chip"><b>{copy.inventory_code}</b><select value={copy.status} onChange={(e) => updateCopy(copy.id, e.target.value)}>{Object.entries(copyStatus).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></span>)}</div></td></tr>)}</tbody></table></section>}
+          {tab === 'catalogo' && <section className="table-wrap"><table><thead><tr><th>Código</th><th>Título</th><th>Autor</th><th>Ejemplares</th><th>Disponibilidad</th></tr></thead><tbody>{rows.map((book) => <tr key={book.id}><td>{book.catalog_code || '—'}{book.is_demo && <div><span className="demo-badge">DEMO</span></div>}</td><td>{book.title}</td><td>{book.author}</td><td>{book.copies?.length || 0}</td><td><div className="copy-list">{book.copies?.map((copy) => <span key={copy.id} className="copy-chip"><b>{copy.inventory_code}</b><select value={copy.status} onChange={(e) => updateCopy(copy.id, e.target.value)}>{Object.entries(copyStatus).map(([key, label]) => <option key={key} value={key}>{label}</option>)}</select></span>)}</div></td></tr>)}</tbody></table></section>}
 
           {tab === 'reservas' && <section className="table-wrap"><table><thead><tr><th>Estudiante</th><th>Libro</th><th>Fecha</th><th>Estado</th><th>Acciones</th></tr></thead><tbody>{rows.map((row) => <tr key={row.id}><td>{row.profiles?.full_name || '—'}</td><td>{row.books?.title}</td><td>{date(row.created_at)}</td><td><Status value={row.status} /></td><td>{row.status === 'activa' && <div className="actions"><button className="secondary" onClick={() => setReservationToAttend(row)}>Atender</button><button className="danger-text" onClick={() => manageReservation(row.id, 'cancelada')}>Cancelar</button></div>}</td></tr>)}</tbody></table></section>}
 

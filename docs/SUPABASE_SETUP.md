@@ -81,6 +81,12 @@ Ejecuta también la migración de zona horaria:
 supabase/migrations/202611290005_bolivia_timezone.sql
 ```
 
+Ejecuta la migración que prepara el soporte de cuentas y registros demo:
+
+```text
+supabase/migrations/202611300006_demo_data_support.sql
+```
+
 **Orden obligatorio:**
 
 ```text
@@ -89,10 +95,11 @@ supabase/migrations/202611290005_bolivia_timezone.sql
 3. 202611290003_reservation_checkout.sql
 4. 202611290004_create_loan_datetime.sql
 5. 202611290005_bolivia_timezone.sql
+6. 202611300006_demo_data_support.sql
 ```
 
 Ejecutar el segundo archivo primero puede producir errores porque necesita que existan las tablas creadas por el primero.
-Si ya aplicaste las primeras cuatro migraciones, aplica únicamente la quinta para corregir la conversión de fechas y horas a la zona Bolivia.
+Si ya aplicaste las primeras cinco migraciones, aplica únicamente la sexta para preparar la carga de demo.
 
 Si apareció el error `syntax error at or near ";"` en la línea 46, vuelve a copiar el archivo corregido completo
 `202611290002_library_rls_and_rpc.sql` y ejecútalo otra vez. No ejecutes solo una parte de la consulta:
@@ -117,7 +124,7 @@ where table_schema = 'public'
 order by table_name;
 ```
 
-Debes obtener las ocho tablas:
+Debes obtener estas nueve tablas:
 
 ```text
 books
@@ -185,15 +192,63 @@ No cambies el rol modificando directamente las tablas desde la aplicación, ni u
 
 ## 7. Cargar datos de demostración
 
-Los datos demostrativos son opcionales.
+Hay dos opciones:
 
-1. Abre una consulta nueva en **SQL Editor**.
-2. Copia el contenido de `supabase/seed.sql`.
-3. Presiona **Run**.
+### Solo catálogo
 
-Los registros creados tienen `is_demo = true`. Los ejemplares llevan códigos `DEMO-*`.
+Ejecuta `supabase/seed.sql` en **SQL Editor**. Crea únicamente libros y ejemplares `DEMO-*`; no crea personas ni contraseñas.
 
-Los datos de demostración no crean estudiantes ni contraseñas. Los libros y códigos de ejemplares son estables; puedes volver a ejecutar el seed sin duplicar ejemplares.
+### Cuentas y escenarios completos
+
+**No ejecutes la carga en una base de producción ni en la base con datos reales.** Crea un proyecto Supabase separado, exclusivo para demo, aplica las seis migraciones anteriores y copia `.env.example` a `.env`.
+
+En el `.env` local, conserva las dos variables públicas de conexión y añade:
+
+```dotenv
+SUPABASE_SERVICE_ROLE_KEY=clave-secreta-del-proyecto-demo
+DEMO_SUPABASE_PROJECT_REF=referencia-del-proyecto-demo
+DEMO_SEED_CONFIRM=SEED_ONLY_DEDICATED_DEMO_PROJECT
+```
+
+Obtén la referencia en **Project Settings > General > Reference ID**. La clave de servicio es privada: no la pongas en variables `VITE_`, no la compartas ni la subas a Git.
+
+Desde PowerShell, en la raíz del proyecto:
+
+```powershell
+npm install
+npm run seed:demo
+npm run dev:demo
+```
+
+El script verifica que la referencia coincida con la URL del proyecto y exige la confirmación explícita. Crea cuatro usuarios mediante Supabase Auth Admin, perfiles, libros, ejemplares, reservas, préstamos, devoluciones, multas e historial. Los registros demo quedan marcados. La carga es idempotente: puede repetirse sin duplicar sus registros etiquetados y restablece los escenarios iniciales.
+
+Las contraseñas aleatorias se escriben solo en `.env.demo.local` (archivo ignorado por Git) y aparecen localmente al terminar el script. En `npm run dev:demo`, la pantalla de inicio de sesión muestra las cuentas y completa credenciales al pulsar **Usar cuenta**. Esta sección no aparece en el build de producción ni en GitHub Pages. No compartas la ventana ni el archivo de credenciales durante una exposición pública.
+
+| Cuenta | Correo | Escenario |
+|---|---|---|
+| Ana Rojas | `ana.rojas.demo@biblioteca-ucb.test` | Estudiante activa, sin multas pendientes |
+| Luis Quispe | `luis.quispe.demo@biblioteca-ucb.test` | Multa pendiente; préstamos bloqueados por la regla SQL |
+| Carla Mamani | `carla.mamani.demo@biblioteca-ucb.test` | Préstamo vencido de `LIB-004`, preparado para devolución |
+| Bibliotecario Demo | `bibliotecario.demo@biblioteca-ucb.test` | Operaciones de bibliotecario y consulta de estudiantes |
+
+Las contraseñas no son fijas: consúltalas en **Usuarios de demostración** o en el `.env.demo.local` de la máquina que ejecutó la carga. Si se pierde ese archivo, repetir `npm run seed:demo` genera nuevas credenciales y actualiza las cuentas demo.
+
+#### Guion de los diez casos de uso
+
+1. Inicia sesión con Ana y luego con Bibliotecario Demo para mostrar la diferencia de paneles y permisos.
+2. Busca `LIB-004` o un título y revisa el código, ejemplares y disponibilidad.
+3. Como Ana, reserva `LIB-002`, cuyo ejemplar `DEMO-LIB-002-A` está prestado; consulta la reserva después.
+4. En el panel de estudiante, consulta reservas, préstamos, multas e historial personal.
+5. Como bibliotecario, registra un préstamo a Ana con un ejemplar disponible de `LIB-001`.
+6. Intenta prestar a Luis: el RPC debe rechazarlo por multa pendiente. Para disponibilidad, el ejemplar prestado `DEMO-LIB-002-A` no aparece como disponible; si se intenta enviar manualmente, la función SQL también debe rechazarlo.
+7. En préstamos, devuelve `DEMO-LIB-004-A` de Carla y elige **Bueno** o **Dañado**; revisa la actualización de estado físico y disponibilidad.
+8. La devolución atrasada de Carla debe generar automáticamente una multa por la tarifa `fine_per_day`.
+9. En **Multas**, acredita la multa pendiente de Luis ingresando el identificador de una constancia de pago; la función existente exige una referencia no vacía, no valida pagos con un proveedor externo.
+10. Consulta **Reservas** como bibliotecario para ver las activas, atiende una seleccionando fecha y hora, o cancela una para demostrar los estados.
+
+También se pueden repetir dos operaciones de préstamo sobre el mismo ejemplar: la transacción y el bloqueo `FOR UPDATE` existentes impiden que se preste dos veces. El historial conserva las operaciones hechas por el sistema. Las consultas de catálogo de estudiantes se incluyen como eventos de demostración precargados porque el catálogo actual no persiste automáticamente cada búsqueda.
+
+**Limitación funcional:** no existe integración con pasarela o conciliación bancaria; la acreditación de una multa confirma una referencia/constancia textual ingresada por el bibliotecario. La operación sí cambia el estado de la multa dentro de la base de datos.
 
 ## 8. Iniciar la aplicación
 
