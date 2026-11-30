@@ -215,7 +215,8 @@ function StudentPanel({ profile, notify }) {
     if (nextTab === 'prestamos') { table = 'loans'; select = '*, loan_items(*, copies(inventory_code, books(title)))'; filter = 'user_id' }
     if (nextTab === 'multas') { table = 'fines'; select = '*, loans!fines_loan_id_fkey(id,due_date,due_at,loan_items(copies(inventory_code,books(title))))'; filter = 'user_id' }
     if (nextTab === 'historial') { table = 'movement_log'; select = '*'; filter = 'actor_id' }
-    const { data, error } = await supabase.from(table).select(select).eq(filter, profile.id).order('created_at', { ascending: false })
+    const orderColumn = nextTab === 'multas' ? 'generated_at' : 'created_at'
+    const { data, error } = await supabase.from(table).select(select).eq(filter, profile.id).order(orderColumn, { ascending: false })
     if (error) notify(error.message, 'error')
     else setRows(data || [])
     setLoading(false)
